@@ -1,0 +1,16 @@
+.p1/
+Generations/bin/
+Generations/obj/
+.p2/
+.p3/
+.p4/
+.p5/
+.p5ext/
+.p6/
+/PROGRESS.md
+/TECH_NOTES.md
+/任务计划书.md
+/dist/
+*.log
+*.dll
+*.pdb

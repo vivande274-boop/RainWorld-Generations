@@ -1,0 +1,7 @@
+{
+  "id": "rainworld.generations",
+  "name": "Generations",
+  "version": "0.6.0",
+  "authors": "Generations",
+  "description": "Family growth and pregnancy. Configure durations in Remix. F8 spawn, F9 status in single-player story mode."
+}
