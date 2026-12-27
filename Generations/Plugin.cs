@@ -2,7 +2,8 @@ using BepInEx;
 
 namespace Generations
 {
-    [BepInPlugin("rainworld.generations", "Generations", "0.6.0")]
+    [BepInDependency("chililisoup.nameyourfriends")]
+    [BepInPlugin("rainworld.generations", "Generations", "0.6.3")]
     public sealed partial class Plugin : BaseUnityPlugin
     {
         private bool registered;
@@ -32,6 +33,11 @@ namespace Generations
         {
             if (bond != null && rainWorld?.processManager?.currentMainLoop != bond.Adult.world?.game)
                 bond = null;
+            if (tree != null && rainWorld?.processManager?.currentMainLoop == tree.Game && !tree.Game.GamePaused)
+            {
+                if (UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.G)) tree.Toggle();
+                if (UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.N)) tree.NextPage();
+            }
             bool spawn = UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.F8);
             if (!spawn && !UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.F9)) return;
             var game = rainWorld?.processManager?.currentMainLoop as RainWorldGame;
@@ -43,7 +49,7 @@ namespace Generations
         public static string SpawnAdult(RainWorldGame game)
         {
             if (!ModManager.MSC || game == null || !game.IsStorySession ||
-                game.GamePaused || game.Players.Count != 1)
+                game.GamePaused || MeadowLobby() != null || game.Players.Count != 1)
                 return "F8 requires active single-player MSC story";
 
             var player = game.Players[0].realizedCreature as Player;
@@ -83,6 +89,7 @@ namespace Generations
         {
             if (!registered) return;
             On.RainWorld.OnModsInit -= AfterModsInit;
+            tree?.ClearSprites();
             DisableTraits();
             DisableBirths();
             DisablePopulation();

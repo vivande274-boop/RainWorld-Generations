@@ -1,7 +1,9 @@
 {
   "id": "rainworld.generations",
   "name": "Generations",
-  "version": "0.6.0",
+  "version": "0.6.3",
+  "requirements": ["chililisoup.nameyourfriends"],
+  "requirements_names": ["Name Your Friends"],
   "authors": "Generations",
-  "description": "Family growth and pregnancy. Configure durations in Remix. F8 spawn, F9 status in single-player story mode."
+  "description": "Family growth and pregnancy. Configure player abilities in Remix. Press G for the family tree."
 }

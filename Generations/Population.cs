@@ -36,7 +36,7 @@ namespace Generations
             orig(region);
             var world = region.world;
             var fields = region.saveState?.unrecognizedSaveStrings;
-            if (!ModManager.MSC || world?.game?.IsStorySession != true || world.game.Players.Count > 1 ||
+            if (!ModManager.MSC || world?.game?.IsStorySession != true || MeadowLobby() != null || world.game.Players.Count > 1 ||
                 fields == null || !fields.Exists(f => f.StartsWith(Wild, StringComparison.Ordinal))) return;
             foreach (var ar in world.abstractRooms)
             {
@@ -58,7 +58,7 @@ namespace Generations
             var world = region.world;
             var save = region.saveState;
             if (!ModManager.MSC || save == null || world?.game?.IsStorySession != true ||
-                world.game.Players.Count != 1) return;
+                MeadowLobby() != null || world.game.Players.Count != 1) return;
             var fields = save.unrecognizedSaveStrings;
             if (!fields.Exists(f => f.StartsWith(Wild, StringComparison.Ordinal))) return;
             void SaveOne(AbstractWorldEntity entity)
@@ -103,7 +103,7 @@ namespace Generations
         {
             var game = room.game;
             var world = room.world;
-            if (!ModManager.MSC || game == null || !game.IsStorySession || game.Players.Count != 1 ||
+            if (!ModManager.MSC || game == null || !game.IsStorySession || MeadowLobby() != null || game.Players.Count != 1 ||
                 world?.region == null || world.singleRoomWorld || game.world != world || !SuitableRoom(room)) return;
             var save = game.GetStorySession.saveState;
             string region = world.region.name;
@@ -120,7 +120,7 @@ namespace Generations
             var rng = new Random(RegionSeed(save.seed, save.cycleNumber, region));
             int roll = rng.Next(100);
             int count = CountAdults(world);
-            bool spawn = count < regionLimit.Value && roll < spawnChance.Value;
+            bool spawn = count < regionLimit.Value && roll < EncounterChance;
             WorldCoordinate pos = default;
             if (spawn && !FindGround(room, rng, out pos)) return;
             // Consume both misses and cap hits. Never replay an issued ID from a marker.

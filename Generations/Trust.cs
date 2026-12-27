@@ -41,6 +41,7 @@ namespace Generations
             public readonly HashSet<string> Used = new HashSet<string>();
 
             public int Trust;
+            public readonly bool Managed;
             private readonly string prefix;
 
             public Bond(AbstractCreature adult, AbstractCreature owner, SaveState save)
@@ -48,6 +49,8 @@ namespace Generations
                 Adult = adult;
                 Owner = owner;
                 Save = save;
+                Managed = save.unrecognizedSaveStrings.Contains(Marker + adult.ID) ||
+                          save.unrecognizedSaveStrings.Contains(Wild + adult.ID);
                 prefix = $"GENERATIONS_P3<svB>{adult.ID}|{owner.ID}|";
                 var data = save.unrecognizedSaveStrings.Find(s => s.StartsWith(prefix, StringComparison.Ordinal));
                 if (data == null) return;
@@ -66,20 +69,24 @@ namespace Generations
             }
         }
 
-        private Bond ForAdult(AbstractCreature adult)
+        private Bond ForAdult(AbstractCreature adult, AbstractCreature owner = null)
         {
-            if (!(adult?.state is PlayerNPCState state) || !state.forceFullGrown || state.isPup) return null;
+            if (!(adult?.realizedCreature is Player npc) || !(adult.state is PlayerState state) ||
+                state.isPup || state.isGhost || (npc.isSlugpup && !state.forceFullGrown) ||
+                (traits.TryGetValue(npc, out var t) && t.child != null && !t.child.adult)) return null;
             var game = adult.world?.game;
-            if (game == null || !game.IsStorySession || game.Players.Count != 1) return null;
+            if (!ModManager.MSC || game == null || !game.IsStorySession || game.Players.Count == 0 || (owner == null && game.Players.Count != 1) ||
+                game.Players.Contains(adult) || (!npc.isNPC && !(state is PlayerNPCState) &&
+                adult.creatureTemplate.type != CreatureTemplate.Type.Slugcat)) return null;
             var save = game.GetStorySession.saveState;
+            owner = owner ?? game.Players[0];
+            if (game.Players.Count > 1) return new Bond(adult, owner, save);
             if (bond?.Adult == adult && bond.Save == save && bond.Owner == game.Players[0]) return bond;
             if (bonds.TryGetValue(adult, out var cached))
             {
                 if (cached.Save == save && cached.Owner == game.Players[0]) return bond = cached;
                 bonds.Remove(adult);
             }
-            if (!save.unrecognizedSaveStrings.Contains(Marker + adult.ID) &&
-                !save.unrecognizedSaveStrings.Contains(Wild + adult.ID)) return null;
             bond = new Bond(adult, game.Players[0], save);
             bonds.Add(adult, bond);
             return bond;
@@ -102,7 +109,7 @@ namespace Generations
         {
             var ai = tracker.AI as SlugNPCAI;
             var b = ai == null ? null : ForAdult(ai.creature);
-            if (b == null) { orig(tracker); return; }
+            if (b == null || !b.Managed) { orig(tracker); return; }
             var gift = tracker.giftOfferedToMe;
             if (gift != null && gift.owner?.abstractCreature == b.Owner &&
                 (!Suitable(ai, gift.item) || b.Used.Contains(gift.item.abstractPhysicalObject.ID.ToString())))
@@ -129,6 +136,20 @@ namespace Generations
         {
             var b = ForAdult(ai.creature);
             if (b == null) { orig(ai, gift); return; }
+            if (!b.Managed)
+            {
+                // Observe external companions without taking over their gift or follow AI.
+                bool accepted = gift.owner?.abstractCreature == b.Owner && gift.offeredTo == ai.cat &&
+                    gift.active && Suitable(ai, gift.item) &&
+                    Array.Exists(ai.cat.grasps, g => g?.grabbed == gift.item);
+                orig(ai, gift);
+                if (accepted)
+                {
+                    held.Remove(gift.item);
+                    held.Add(gift.item, ai.cat);
+                }
+                return;
+            }
             if (gift.owner?.abstractCreature != b.Owner) { orig(ai, gift); return; }
             if (gift.offeredTo != ai.cat ||
                 !gift.active || !Suitable(ai, gift.item)) return;

@@ -14,14 +14,14 @@ namespace Generations
         private sealed class Offspring
         {
             public string id, parentA, parentB, mother;
-            public int born, age;
+            public int born, age, slotA, slotB;
             public bool adult, hasBonds;
             public float likeA, likeB;
         }
 
         private static Offspring NewChild(Family family, string id, int birth)
         {
-            return new Offspring { id = id, born = birth, parentA = family.player, parentB = family.partner, mother = birth >= 0 ? family.carrier : null };
+            return new Offspring { id = id, born = birth, slotA = family.slotA, slotB = family.slotB, parentA = family.player, parentB = family.partner, mother = birth >= 0 ? family.carrier : null };
         }
 
         // The game serializer supports lists of strings but omitted a nested List<Offspring>.
@@ -42,6 +42,7 @@ namespace Generations
         {
             Offspring child = null;
             int extra = 0;
+            bool knownParent = false;
             if (world?.game?.IsStorySession == true && ModManager.MSC)
             {
                 var record = Record(world.game.GetStorySession.saveState);
@@ -53,7 +54,16 @@ namespace Generations
                         var id = creature.ID.ToString();
                         if (family.version == 1)
                         {
-                            if (family.carrier == id && family.delivered == 0 && family.due > family.start)
+                            // Native FRIENDS may reload a class-based adult as a pup.
+                            // Only restore the exact parent that passed adult checks at conception.
+                            if (family.partner == id && !string.IsNullOrEmpty(family.pregnancy) &&
+                                creature.state is PlayerNPCState parent)
+                            {
+                                knownParent = true;
+                                parent.forceFullGrown = true;
+                                parent.isPup = false;
+                            }
+                            if (family.delivered == 0 && family.due > family.start && IsCarrier(family, creature))
                             {
                                 int total = family.due - family.start;
                                 int count = Mathf.Clamp(family.planned, 1, 3);
@@ -77,6 +87,9 @@ namespace Generations
             }
             orig(player, creature, world);
             AttachTraits(player, child, extra);
+            // A class mod can save more pips than a restored vanilla NPC bar holds.
+            if (knownParent && player.playerState.foodInStomach > player.MaxFoodInStomach)
+                player.playerState.foodInStomach = player.MaxFoodInStomach;
         }
 
         private bool Grow(Family family, Night night, Dictionary<int, string> replacements)
@@ -145,4 +158,3 @@ namespace Generations
         }
     }
 }
-

@@ -13,15 +13,18 @@ namespace Generations
         private ConfigEntry<bool> playerCarries;
         private readonly System.Random rolls = new System.Random();
         private Room closingRoom;
+        private List<Seat> sleepers;
         private Night night;
 
         [Serializable]
         private sealed class Family
         {
             public int version = 1;
-            public int planned;
+            public int planned, slotA, slotB;
+            public string peerKey;
             public int lastCycle, start, due, elapsed, delivered;
             public string pregnancy, player, partner, carrier, shelter;
+            public List<string> portraits = new List<string>();
             public List<string> growth = new List<string>();
             public List<string> children = new List<string>();
             public List<string> litter = new List<string>();
@@ -36,6 +39,8 @@ namespace Generations
             public readonly Dictionary<string, Offspring> bonds = new Dictionary<string, Offspring>();
             public AbstractCreature Player;
             public Bond Pair;
+            public Seat First, Second;
+            public bool PlayerCarries;
         }
 
         private void EnableBirths()
@@ -47,6 +52,7 @@ namespace Generations
             familyLimit = Config.Bind("Family", "FamilyLimit", 6, "Parents and all recorded offspring.");
             playerCarries = Config.Bind("Family", "PlayerCarries", false, "Use player instead of adult partner for new pregnancies.");
             adultCycles = Config.Bind("Growth", "AdultCycles", 20, "Successful sleeps after birth until adulthood (minimum 1).");
+            On.HUD.HUD.InitSinglePlayerHud += InitNotice;
             On.Player.ctor += CreatePlayer;
             On.ShelterDoor.DoorClosed += Closed;
             On.SaveState.SessionEnded += Ended;
@@ -55,6 +61,7 @@ namespace Generations
 
         private void DisableBirths()
         {
+            On.HUD.HUD.InitSinglePlayerHud -= InitNotice;
             On.Player.ctor -= CreatePlayer;
             On.ShelterDoor.DoorClosed -= Closed;
             On.SaveState.SessionEnded -= Ended;
@@ -66,42 +73,93 @@ namespace Generations
         private void Closed(On.ShelterDoor.orig_DoorClosed orig, ShelterDoor door)
         {
             var previous = closingRoom;
+            var old = sleepers;
             closingRoom = door.Broken ? null : door.room;
-            try { orig(door); }
-            finally { closingRoom = previous; }
+            sleepers = null;
+            try
+            {
+                try { if (closingRoom != null) sleepers = Attendance(closingRoom); }
+                catch (Exception ex) { Logger.LogWarning("Skipping unsupported co-op session: " + ex); }
+                orig(door);
+            }
+            finally { closingRoom = previous; sleepers = old; }
         }
 
         private Night Snapshot(RainWorldGame game, SaveState save)
         {
             var room = closingRoom;
             if (!ModManager.MSC || room == null || room.game != game || !room.abstractRoom.shelter ||
-                !game.IsStorySession || game.GetStorySession.saveState != save || game.Players.Count != 1)
-                return null;
-            var owner = game.Players[0];
-            if (!(owner.realizedCreature is Player p) || p.dead || p.inShortcut || p.room != room ||
-                p.isNPC || p.isSlugpup || p.playerState.isPup) return null;
-            var result = new Night { Room = room, Player = owner, Save = save, Before = save.cycleNumber };
-            string partner = null;
+                !game.IsStorySession || game.GetStorySession.saveState != save ||
+                sleepers == null || sleepers.Count == 0) return null;
+            var result = new Night { Room = room, Save = save, Before = save.cycleNumber };
             var record = Record(save);
-            if (record != null)
+            Family family = null;
+            Lineage roots;
+            try
             {
-                try
-                {
-                    var family = JsonUtility.FromJson<Family>(record.Substring(FamilyKey.Length));
-                    if (family.delivered == 0 && !string.IsNullOrEmpty(family.pregnancy)) partner = family.partner;
-                }
-                catch (Exception ex) { Logger.LogWarning("Skipping damaged family: " + ex.Message); return null; }
+                if (record != null) family = JsonUtility.FromJson<Family>(record.Substring(FamilyKey.Length));
+                roots = Ancestry(family);
             }
-            foreach (var c in room.abstractRoom.creatures)
+            catch (Exception ex) { Logger.LogWarning("Skipping damaged family: " + ex.Message); return null; }
+            bool pending = family != null && family.delivered == 0 && !string.IsNullOrEmpty(family.pregnancy);
+            result.First = sleepers[0];
+            result.Player = result.First.Cat;
+            if (pending)
             {
-                if (!(c.realizedCreature is Player other) || other.room != room ||
-                    other.dead || other.inShortcut || !c.state.alive) continue;
-                var pair = ForAdult(c);
-                if (pair == null || (partner != null && c.ID.ToString() != partner)) continue;
-                if (result.Pair == null || pair.Trust > result.Pair.Trust) result.Pair = pair;
+                var parent = sleepers.Find(s => !string.IsNullOrEmpty(family.peerKey)
+                    ? s.Key == family.peerKey : s.Key == null && s.Cat.ID.ToString() == family.player);
+                if (parent == null) { result.First = null; return result; }
+                result.First = parent;
+                result.Player = parent.Cat;
+                if (family.slotB > 0 || family.carrier == family.player) return result;
+            }
+            else
+            {
+                // Uniformly choose one valid directed pair, even when both roles are enabled.
+                int choices = 0;
+                foreach (var a in sleepers)
+                foreach (var b in sleepers)
+                {
+                    if (roots.Related(a.Cat.ID.ToString(), b.Cat.ID.ToString()) || !Allowed(a.Slot, true) || !Allowed(b.Slot, false)) continue;
+                    if (rolls.Next(++choices) != 0) continue;
+                    result.First = a;
+                    result.Player = a.Cat;
+                    result.Second = b;
+                    result.PlayerCarries = true;
+                }
+                if (result.Second != null) return result;
+            }
+
+            // An online avatar can look like an NPC to another peer. Never use the NPC
+            // fallback in Meadow, even when the lobby has only one local player.
+            if (result.First.Key != null) return result;
+            foreach (var seat in sleepers)
+            {
+                if (pending && seat != result.First) continue;
+                int mode = options?.Carrier.Value ?? (playerCarries.Value ? 1 : 0);
+                bool carry = mode != 0 && Allowed(seat.Slot, true);
+                bool sire = mode != 1 && Allowed(seat.Slot, false);
+                if (!pending && !carry && !sire) continue;
+                foreach (var c in room.abstractRoom.creatures)
+                {
+                    if (game.Players.Contains(c) || !(c.realizedCreature is Player other) || other.room != room ||
+                        other.dead || other.inShortcut || !c.state.alive || (!pending && roots.Related(seat.Cat.ID.ToString(), c.ID.ToString()))) continue;
+                    if (pending && c.ID.ToString() != family.partner) continue;
+                    var pair = ForAdult(c, seat.Cat);
+                    if (pair == null) continue;
+                    bool liked = c.state.socialMemory != null && !Low(c, seat.Cat);
+                    if (!pending && (Malnourished(other) || (!liked && pair.Trust < Math.Max(1, threshold.Value)))) continue;
+                    if (result.Pair != null && result.Pair.Trust >= pair.Trust) continue;
+                    result.Pair = pair;
+                    result.First = seat;
+                    result.Player = seat.Cat;
+                    result.PlayerCarries = carry && (!sire || ChoosePlayerCarrier());
+                }
             }
             return result;
         }
+        private static bool Malnourished(Player p) =>
+            p.playerState is PlayerNPCState npc ? npc.Malnourished : p.Malnourished;
 
         private void Ended(On.SaveState.orig_SessionEnded orig, SaveState save, RainWorldGame game,
             bool survived, bool hungry)
@@ -158,7 +216,9 @@ namespace Generations
                 {
                     // Age existing children before adding this night's newborns.
                     bool grew = Grow(family, n, replacements);
-                    if (Advance(family, n, newborns) || grew)
+                    bool advanced = Advance(family, n, newborns);
+                    bool renamed = !string.IsNullOrEmpty(family.pregnancy) && UpdatePortraits(family, n.Room.game, n.Room);
+                    if (advanced || grew || renamed)
                     {
                         family.lastCycle = n.Save.cycleNumber;
                         next = FamilyKey + JsonUtility.ToJson(family);
@@ -208,19 +268,23 @@ namespace Generations
         {
             int cycle = n.Save.cycleNumber;
             string owner = n.Player.ID.ToString();
-            var adult = n.Pair?.Adult;
+            if (n.First == null) return false;
+            var adult = n.Second?.Cat ?? n.Pair?.Adult;
             bool together = adult != null && adult.state.alive &&
-                !((PlayerNPCState)adult.state).Malnourished;
+                adult.realizedCreature is Player companion && (n.Second != null || !Malnourished(companion));
             int free = Mathf.Clamp(familyLimit.Value, 2, 100) - 2 - f.children.Count;
             if (string.IsNullOrEmpty(f.pregnancy) || f.delivered > 0)
             {
-                if (!together || free <= 0 || n.Pair.Trust < Math.Max(1, threshold.Value)) return false;
+                if (!together || free <= 0) return false;
                 f.lastCycle = cycle;
                 if (rolls.Next(100) >= Mathf.Clamp(chance.Value, 0, 100)) return true;
                 f.pregnancy = Guid.NewGuid().ToString("N");
                 f.player = owner;
                 f.partner = adult.ID.ToString();
-                f.carrier = playerCarries.Value ? owner : f.partner;
+                f.slotA = n.First.Slot;
+                f.slotB = n.Second?.Slot ?? 0;
+                f.peerKey = n.First.Key;
+                f.carrier = n.PlayerCarries ? owner : f.partner;
                 f.planned = LitterSize(free);
                 f.start = cycle;
                 f.due = checked(cycle + PregnancyCycles);
@@ -229,8 +293,8 @@ namespace Generations
                 f.shelter = n.Save.denPosition;
                 return true;
             }
-            if (owner != f.player || f.due <= f.start || f.elapsed < 0 ||
-                (f.carrier != owner && (!together || adult.ID.ToString() != f.carrier))) return false;
+            if ((!string.IsNullOrEmpty(f.peerKey) ? f.peerKey != n.First.Key : owner != f.player) || f.due <= f.start || f.elapsed < 0 ||
+                (f.carrier != f.player && (!together || adult.ID.ToString() != f.carrier))) return false;
             if (n.underfed) return false;
             if (f.planned == 0) f.planned = LitterSize(Math.Max(free, 1));
             f.lastCycle = cycle;

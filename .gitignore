@@ -14,3 +14,6 @@ Generations/obj/
 *.log
 *.dll
 *.pdb
+.fix61/
+.fix62/
+.fix63/
